@@ -18,24 +18,33 @@ The system should treat each ad and landing page as a coupled creative package. 
 
 ## High-Level Architecture
 
+The architecture has two levels of separation:
+
+- **Logical pipeline responsibilities** define the steps and ownership concerns in the creative workflow.
+- **Implementation components** define the deployable processes and storage boundaries used to run those responsibilities.
+
+The first implementation should not treat every logical pipeline step as a separately deployed service. Use a modular monolith plus background workers, with clean internal module interfaces that can be extracted later if scale, ownership, or reliability needs justify it. The strongest early hard boundary is Meta publishing because it touches external account state, rate limits, and spend.
+
+Logical flow:
+
 ```text
 Human input
    |
    v
-Campaign Brief Service
+Campaign Brief
    |
    v
-Research and Inspiration Service ---- Web Search Providers
+Research and Inspiration ---- Web Search Providers
    |
    v
-Creative Strategy Service
+Creative Strategy
    |
    v
-Concept Generation Service
+Concept Generation
    |
-   +--> Ad Asset Generation Service
+   +--> Ad Asset Generation
    |
-   +--> Landing Page Mockup Service
+   +--> Landing Page Mockup
    |
    v
 Creative Package Store
@@ -44,17 +53,70 @@ Creative Package Store
 Review and Approval App
    |
    v
-Meta Publishing Service ---- Meta Marketing API
+Meta Publishing ---- Meta Marketing API
    |
    v
-Performance Collection Service ---- Meta Ads Insights API
+Performance Collection ---- Meta Ads Insights API
    |
    v
-Experiment Analysis Service
+Experiment Analysis
    |
    v
 Learning Memory / Reporting
 ```
+
+MVP implementation components:
+
+```text
+Core App / API
+   |-- campaign briefs
+   |-- creative package store
+   |-- review workflow
+   |-- local previews and exports
+   |
+   +--> Job Queue
+          |
+          +--> Creative Generation Worker
+          |      |-- research
+          |      |-- creative strategy
+          |      |-- concept generation
+          |      |-- ad copy and image prompts
+          |      |-- landing page mockup specs
+          |
+          +--> Asset / Preview Worker
+          |      |-- image generation
+          |      |-- resizing and thumbnails
+          |      |-- screenshot rendering
+          |      |-- HTML/CSS and accessibility checks
+          |
+          +--> Metrics / Learning Job
+
+Meta Integration Service ---- Meta Marketing API
+```
+
+The Meta Integration Service is separate once publishing is enabled. Until then, Phase 1 can stop at manual review and export.
+
+### MVP Component Responsibilities
+
+#### Core App / API
+
+Handles campaign briefs, users, package storage, review workflow, local previews, exports, and status transitions.
+
+#### Creative Generation Worker
+
+Runs research, strategy, concept generation, ad copy, image prompts, and landing-page mockup generation as internal modules/functions. This worker owns orchestration of the logical creative flow, but each responsibility should still have a clear interface and schema.
+
+#### Asset / Preview Worker
+
+Handles slow and failure-prone artifact work: image generation, resizing, screenshot capture, HTML/CSS validation, accessibility checks, and persisted preview assets. This may run in the same worker process as creative generation while volume is low.
+
+#### Meta Integration Service
+
+A real deployment and ownership boundary introduced when moving from offline generation/export to publishing. It owns Meta auth, payload construction, idempotency, retries, rate limits, spend controls, and Meta object IDs. No other component should call Meta directly.
+
+#### Metrics / Learning Job
+
+Starts as a scheduled job inside the app or worker. Split it later only if ingestion volume, data freshness, or ownership requires it.
 
 ## Main Domain Objects
 
@@ -183,9 +245,11 @@ Fields:
 - `tracking_events`
 - `preview_url`
 
-## Service Design
+## Logical Pipeline Responsibilities
 
-### 1. Campaign Brief Service
+The following sections describe logical responsibilities. In the MVP, most of these should be implemented as modules inside the Core App / API or background workers rather than as separately deployed services.
+
+### 1. Campaign Brief
 
 Purpose:
 
@@ -206,7 +270,7 @@ Implementation requirements:
 - Brand safety fields must be first-class data, not freeform notes only.
 - Support cloning prior briefs for repeatable campaigns.
 
-### 2. Research and Inspiration Service
+### 2. Research and Inspiration
 
 Purpose:
 
@@ -218,7 +282,7 @@ Responsibilities:
 - Search across web, competitor pages, ad libraries where permitted, trend reports, and public marketing examples.
 - Extract patterns without copying exact creative.
 - Store source URLs and summarized observations.
-- Feed a compact research digest to the creative strategy service.
+- Feed a compact research digest to creative strategy.
 
 Implementation requirements:
 
@@ -229,7 +293,7 @@ Implementation requirements:
 - Citation storage for every research digest.
 - Optional manual source curation by a reviewer.
 
-### 3. Creative Strategy Service
+### 3. Creative Strategy
 
 Purpose:
 
@@ -250,7 +314,7 @@ Implementation requirements:
 - Policy-risk classifier before publishing.
 - Persistent concept memory so future runs avoid repeating the same idea too often.
 
-### 4. Concept Generation Service
+### 4. Concept Generation
 
 Purpose:
 
@@ -272,7 +336,7 @@ Implementation requirements:
 - Asset naming convention based on `creative_package_id`.
 - Automated checks for missing CTA, destination URL, excessive claims, and broken HTML.
 
-### 5. Ad Asset Generation Service
+### 5. Ad Asset Generation
 
 Purpose:
 
@@ -293,7 +357,7 @@ Implementation requirements:
 - Human review preview before publishing.
 - Versioning so rejected images are not overwritten.
 
-### 6. Landing Page Mockup Service
+### 6. Landing Page Mockup
 
 Purpose:
 
@@ -362,7 +426,7 @@ Implementation requirements:
 - Diff view between generated and edited copy.
 - Bulk review for high-volume campaigns.
 
-### 9. Meta Publishing Service
+### 9. Meta Publishing
 
 Purpose:
 
@@ -396,9 +460,9 @@ Implementation requirements:
 
 Boundary:
 
-No other service should call Meta directly. Other services request publishing through this service.
+No other component should call Meta directly. Other components request publishing through this boundary.
 
-### 10. Performance Collection Service
+### 10. Performance Collection
 
 Purpose:
 
@@ -421,7 +485,7 @@ Implementation requirements:
 - Mapping table for Meta IDs to internal IDs.
 - Alerting for rejected ads, token expiration, API errors, and metric anomalies.
 
-### 11. Experiment Analysis Service
+### 11. Experiment Analysis
 
 Purpose:
 
@@ -445,16 +509,16 @@ Implementation requirements:
 ## Data Flow
 
 1. A user creates a campaign brief.
-2. The research service generates search queries, retrieves sources, and creates a research digest.
-3. The creative strategy service generates distinct concepts from the brief and digest.
-4. The concept generation service creates ad variants, image prompts, landing page mockups, and tracking metadata.
-5. The ad asset service generates and processes images.
-6. The landing page service renders previewable HTML/CSS.
+2. The research module generates search queries, retrieves sources, and creates a research digest.
+3. The creative strategy module generates distinct concepts from the brief and digest.
+4. The concept generation module creates ad variants, image prompts, landing page mockups, and tracking metadata.
+5. The asset worker generates and processes images.
+6. The preview worker renders previewable HTML/CSS.
 7. The creative package store records all artifacts and lifecycle events.
 8. A human reviews the package and approves launch.
-9. The Meta publishing service creates media, creatives, ads, and stores Meta IDs.
-10. The performance service collects metrics.
-11. The analysis service updates reports and learning memory.
+9. The Meta integration service creates media, creatives, ads, and stores Meta IDs.
+10. The metrics job collects performance data.
+11. The analysis job updates reports and learning memory.
 12. Future generation runs use the learning memory to improve concept selection and avoid repetition.
 
 ## API and Queue Boundaries
