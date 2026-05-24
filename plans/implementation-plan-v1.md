@@ -9,9 +9,19 @@ This plan turns `plans/system-design-v1.md` into an execution checklist. It keep
 V1 should use:
 
 - One codebase.
-- One relational database.
-- One object store or local object-store abstraction.
-- One queue.
+- Python and FastAPI for the Core App / API.
+- Static HTML for internal pages and generated visual mockups. No React or frontend framework in V1.
+- SQLite as the relational database.
+- Raw SQL and checked-in DDL files. No migration framework in V1; local development can wipe and recreate the database.
+- Local filesystem storage for generated artifacts, mounted as a Docker volume.
+- Dramatiq and Redis for background jobs.
+- Docker-first runtime for the app, worker, Redis, and Playwright.
+- `uv` for Python dependency and lock management.
+- Provider-agnostic interfaces for text generation, image generation, and web search.
+- OpenAI as the default text and image generation provider.
+- Tavily as the default web search provider.
+- Playwright in Docker for HTML rendering and screenshots.
+- No authentication in Phase 1.
 - One Core App / API process.
 - One worker process initially, with logical queues for creative generation, asset/preview work, and metrics jobs.
 - A separate Meta Integration Service only when publishing is enabled.
@@ -25,7 +35,7 @@ Logical responsibilities remain separate modules even when they run in the same 
 - Product and compliance research.
 - Meta Marketing API research.
 - Search provider and source hygiene research.
-- Image generation provider evaluation.
+- OpenAI image generation integration behind a provider interface.
 - Landing page rendering and screenshot prototype.
 - Domain schema design.
 - Prompt contract design.
@@ -60,21 +70,38 @@ Goal: establish the repo, runtime, schemas, and development conventions before f
 
 ### Research Checklist
 
-- [ ] Choose implementation stack for Core App / API.
-- [ ] Choose database and migration tooling.
-- [ ] Choose queue backend.
-- [ ] Choose object storage approach for local and production environments.
-- [ ] Decide authentication approach for internal users.
-- [ ] Decide whether Phase 1 uses real web search, curated sources, or fixture-based research.
-- [ ] Decide whether Phase 1 uses real image generation or prompt-only asset placeholders.
+- [x] Choose implementation stack: Python and FastAPI.
+- [x] Choose UI approach: static HTML, no React or frontend framework.
+- [x] Choose database approach: SQLite.
+- [x] Choose schema management approach: raw SQL DDL, wipe/recreate locally, no migrations in V1.
+- [x] Choose queue backend: Dramatiq and Redis.
+- [x] Choose artifact storage approach: local filesystem mounted as a Docker volume.
+- [x] Choose runtime approach: Docker-first for app, worker, Redis, and Playwright.
+- [x] Choose Python dependency tooling: `uv`.
+- [x] Choose authentication posture: no auth in Phase 1.
+- [x] Choose provider strategy: provider-agnostic interfaces with concrete defaults.
+- [x] Choose default text and image provider: OpenAI.
+- [x] Choose default web search provider: Tavily.
+- [x] Choose rendering/screenshot tool: Playwright in Docker.
+- [x] Choose Phase 1 provider posture: real web search and real image generation.
 
 ### Development Checklist
 
-- [ ] Create application scaffold.
+- [ ] Create FastAPI application scaffold.
+- [ ] Add `uv` project metadata and lockfile.
+- [ ] Add Dockerfile for the app and worker.
+- [ ] Add Docker Compose for app, worker, Redis, and Playwright-compatible runtime.
 - [ ] Add configuration system for environment variables and secrets.
-- [ ] Add database migration framework.
+- [ ] Add SQLite connection management.
+- [ ] Add checked-in SQL DDL for schema creation.
+- [ ] Add local database reset/recreate command.
 - [ ] Add queue worker entrypoint.
-- [ ] Add object storage abstraction.
+- [ ] Add local filesystem artifact storage abstraction.
+- [ ] Add text generation provider interface with OpenAI implementation.
+- [ ] Add image generation provider interface with OpenAI implementation.
+- [ ] Add search provider interface with Tavily implementation.
+- [ ] Add static HTML response helpers.
+- [ ] Add Playwright screenshot/rendering container path.
 - [ ] Add structured logging.
 - [ ] Add request/job correlation IDs.
 - [ ] Add test framework and CI command.
@@ -84,17 +111,24 @@ Goal: establish the repo, runtime, schemas, and development conventions before f
 
 - [ ] A developer can run the app locally.
 - [ ] A developer can run workers locally.
-- [ ] Database migrations can be applied from a clean database.
+- [ ] The whole stack can run through Docker Compose.
+- [ ] Redis is available to Dramatiq workers in Docker.
+- [ ] SQLite schema can be created from checked-in DDL.
+- [ ] Local database can be wiped and recreated.
+- [ ] Artifacts are written to a mounted local filesystem volume.
+- [ ] Tavily and OpenAI credentials can be supplied through environment variables.
 - [ ] Tests can run with one command.
 - [ ] A sample campaign fixture can be loaded.
 
 ### Parallelization Notes
 
-Core app scaffolding, database setup, queue setup, and provider research can run in parallel. Final worker implementation should wait until the initial domain schemas are stable enough to avoid churn.
+Core app scaffolding, Docker setup, SQLite DDL, Redis/Dramatiq setup, provider interfaces, and static HTML helpers can run in parallel. The full worker implementation should wait until the initial domain schemas are stable enough to avoid churn.
 
 ## Phase 1: Offline Creative Package Generator
 
-Goal: generate structured creative packages from a human brief without image generation, review UI, or Meta publishing.
+Goal: generate structured creative packages from a human brief using real web search and real image generation, without review UI or Meta publishing.
+
+Detailed tracker: `plans/phase-1-implementation.md`.
 
 ### 1. Campaign Brief Module
 
@@ -124,8 +158,8 @@ Acceptance criteria:
 
 Research checklist:
 
-- [ ] Evaluate web search providers.
-- [ ] Decide what sources are allowed in Phase 1.
+- [x] Choose default web search provider: Tavily.
+- [ ] Decide what source types are allowed in Phase 1.
 - [ ] Define source hygiene rules: citation required, no copying, deduplication, and robots/terms awareness.
 - [ ] Define the research digest schema.
 - [ ] Create a small fixture set for repeatable tests.
@@ -134,6 +168,7 @@ Development checklist:
 
 - [ ] Implement query generation from a campaign brief.
 - [ ] Implement search provider interface.
+- [ ] Implement Tavily search provider.
 - [ ] Implement fixture provider for deterministic local tests.
 - [ ] Implement source deduplication.
 - [ ] Implement digest generation prompt.
@@ -201,7 +236,33 @@ Acceptance criteria:
 - [ ] Each package has a concept, ad variants, image prompts, landing page mockup, and tracking plan.
 - [ ] Each package is traceable by `creative_package_id`, `concept_id`, and `ad_variant_id`.
 
-### 5. Local Preview and Manual Export
+### 5. Initial Image Asset Generation
+
+Research checklist:
+
+- [x] Choose default image provider: OpenAI.
+- [ ] Define minimum viable generated image dimensions for Phase 1 previews.
+- [ ] Define image artifact naming convention.
+- [ ] Define provider failure and retry policy for initial generation.
+
+Development checklist:
+
+- [ ] Create `asset_records` table.
+- [ ] Implement image generation provider interface.
+- [ ] Implement OpenAI image generation provider.
+- [ ] Implement image generation job.
+- [ ] Store image prompt, provider metadata, original generated file, and local file path.
+- [ ] Link generated image assets to ad variants.
+- [ ] Add fixture image provider for deterministic tests.
+- [ ] Add tests for provider failure, missing image prompt, and duplicate generation.
+
+Acceptance criteria:
+
+- [ ] Image prompts can produce persisted local image assets.
+- [ ] Each generated ad variant can reference a generated image asset.
+- [ ] Failed image generation jobs are recorded and retryable.
+
+### 6. Local Preview and Manual Export
 
 Research checklist:
 
@@ -214,7 +275,7 @@ Development checklist:
 - [ ] Implement HTML/CSS sanitizer for generated landing mockups.
 - [ ] Implement static preview route.
 - [ ] Implement manual export endpoint.
-- [ ] Store exported artifacts in object storage.
+- [ ] Store exported artifacts in the local filesystem artifact store.
 - [ ] Add tests for preview route, sanitizer rejection, and export completeness.
 
 Acceptance criteria:
@@ -225,42 +286,36 @@ Acceptance criteria:
 
 ### Phase 1 Parallelization Notes
 
-Brief schema, research provider interface, prompt contracts, and landing preview prototype can run in parallel. The full package generator should wait for the concept schema and package schema. Export can start once package persistence exists.
+Brief schema, Tavily search provider, OpenAI provider interfaces, prompt contracts, and static preview prototype can run in parallel. The full package generator should wait for the concept schema and package schema. Image generation can start once image prompt records and artifact storage are available. Export can start once package persistence exists.
 
 ## Phase 2: Asset Generation and Review
 
-Goal: add generated images, screenshots, artifact storage, and human review workflow.
+Goal: harden generated image assets, add screenshots, artifact validation, and human review workflow.
 
-### 1. Asset Generation
+### 1. Asset Processing and Validation
 
 Research checklist:
 
-- [ ] Compare image generation providers for quality, cost, latency, content policy, and API reliability.
 - [ ] Define supported placements and image dimensions.
 - [ ] Define text-density and brand-safety checks.
 
 Development checklist:
 
-- [ ] Create `asset_records` table.
-- [ ] Implement image provider interface.
-- [ ] Implement fixture image provider for tests.
-- [ ] Implement asset generation job.
 - [ ] Implement resize, crop, thumbnail, and compression jobs.
 - [ ] Store prompts, provider response metadata, original assets, and variants.
-- [ ] Add retry and failure records.
 - [ ] Add tests for provider failure, invalid dimensions, duplicate generation, and rejected assets.
 
 Acceptance criteria:
 
-- [ ] Image prompts can produce persisted image assets.
-- [ ] Each ad variant can link to an image asset.
-- [ ] Failed image jobs are visible and retryable.
+- [ ] Generated image assets can be resized and thumbnailed.
+- [ ] Placement-specific variants are persisted locally.
+- [ ] Invalid assets are visible in the package validation results.
 
 ### 2. Landing Preview Rendering
 
 Research checklist:
 
-- [ ] Choose screenshot renderer.
+- [x] Choose screenshot renderer: Playwright in Docker.
 - [ ] Define mobile and desktop viewport requirements.
 - [ ] Define accessibility and contrast checks.
 
@@ -468,7 +523,7 @@ Acceptance criteria:
 - [ ] Every package includes `creative_package_id`, `concept_id`, and `ad_variant_id`.
 - [ ] Generated artifacts are immutable after review starts.
 - [ ] Edits create new versions or explicit audit records.
-- [ ] Large artifacts live in object storage, not relational rows.
+- [ ] Large artifacts live in the local filesystem artifact store, not relational rows.
 - [ ] Model inputs and outputs are retained for debugging and audit where legally permitted.
 
 ### Prompt and Model Contracts
@@ -483,7 +538,8 @@ Acceptance criteria:
 ### Security and Compliance
 
 - [ ] Meta tokens are stored only in a secrets manager.
-- [ ] Internal users are authenticated.
+- [ ] Phase 1 has no auth and must stay local-only.
+- [ ] Internal users are authenticated before shared review environments or publishing.
 - [ ] Approval permissions are role-based.
 - [ ] Restricted category handling is explicit.
 - [ ] Spend requires human approval.
@@ -514,7 +570,7 @@ Acceptance criteria:
 ## Suggested Execution Order
 
 1. Phase 0 foundation.
-2. Phase 1 brief, schemas, fixture research, concepts, packages, local preview, export.
+2. Phase 1 brief, schemas, Tavily research, concepts, packages, initial image generation, local preview, export.
 3. Phase 2 assets, screenshots, review app, approval gates.
 4. Phase 3 Meta API research, mocked publisher, launch controls, real publishing.
 5. Phase 4 metrics ingestion, reporting, learning memory.
@@ -525,20 +581,22 @@ Acceptance criteria:
 Recommended scope:
 
 - [ ] App scaffold.
-- [ ] Database migrations.
+- [ ] Docker Compose for app, worker, Redis, and local volumes.
+- [ ] SQLite DDL and reset/recreate command.
 - [ ] Campaign brief schema and API.
 - [ ] Creative package schema.
-- [ ] Fixture research provider.
+- [ ] Search provider interface with Tavily implementation.
+- [ ] Text and image provider interfaces with OpenAI implementations.
 - [ ] Prompt contracts for research digest, concepts, and package generation.
 - [ ] Worker entrypoint for offline generation.
+- [ ] Initial image generation job.
 - [ ] Local package preview route.
 - [ ] Manual export.
-- [ ] Tests for brief validation and fixture-based brief-to-package generation.
+- [ ] Tests for brief validation and brief-to-package generation with fixture providers.
 
 Out of scope for the first slice:
 
 - [ ] Real Meta publishing.
-- [ ] Real image generation.
 - [ ] Metrics ingestion.
 - [ ] Automated optimization.
 - [ ] Multi-account governance.
